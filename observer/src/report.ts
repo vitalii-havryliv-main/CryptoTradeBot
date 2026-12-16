@@ -4,7 +4,7 @@
  */
 import { config } from "./config.ts";
 import { files, readAll } from "./store.ts";
-import type { Observation, Result, Snapshot } from "./types.ts";
+import { assetOf, type Observation, type Result, type Snapshot } from "./types.ts";
 
 export interface Row {
   roundStart: number;
@@ -107,6 +107,16 @@ export function summarize(rows: Row[]): Summary {
 function main() {
   const obs = readAll<Observation>(files.observations);
   const res = readAll<Result>(files.results);
+  for (const a of config.assets) {
+    const o = obs.filter((x) => assetOf(x) === a.name);
+    if (!o.length) continue;
+    console.log(`\n══════ ${a.name} ══════`);
+    printAsset(o, res.filter((x) => assetOf(x) === a.name));
+  }
+  if (!obs.length) console.log("Даних ще немає.");
+}
+
+function printAsset(obs: Observation[], res: Result[]) {
   const rows = buildRows(obs, res);
   const s = summarize(rows);
   const pct = (x: number) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : "—");

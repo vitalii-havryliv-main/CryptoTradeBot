@@ -45,9 +45,9 @@ export interface Orderbook {
   bids: [number, number][];
 }
 
-export async function getRounds(status: "ACTIVE" | "ENDED", first = 20): Promise<Round[]> {
+export async function getRounds(seriesSlug: string, status: "ACTIVE" | "ENDED", first = 20): Promise<Round[]> {
   const r = await getJson<ApiResponse<Round[]>>(
-    `${config.predictBase}/series/${config.seriesSlug}/rounds?status=${status}&first=${first}`, headers(),
+    `${config.predictBase}/series/${seriesSlug}/rounds?status=${status}&first=${first}`, headers(),
   );
   return r.data;
 }

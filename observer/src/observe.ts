@@ -2,20 +2,20 @@
  * Бот-спостерігач. НІЧОГО НЕ СТАВИТЬ.
  * Кожні 5 хвилин, на старті раунду:
  *   1) рахує сигнал за свічкою Binance, що щойно закрилась;
- *   2) знаходить раунд BTC Up/Down 5m на Predict.fun;
+ *   2) знаходить раунд Up/Down 5m цієї монети на Predict.fun;
  *   3) знімає ордербук на +3/+15/+30/+60 с і рахує реальний множник для $1/$10/$50 з комісією;
  *      а ще до старту (−30/−10/−5 с) — книгу цього ж раунду й попередній сигнал за незакритою свічкою;
  *   4) пізніше дописує, хто виграв.
  * Запуск: npm start (на Mac краще `caffeinate -i npm start`, щоб не засинав).
  */
-import { config } from "./config.ts";
+import { config, type Asset } from "./config.ts";
 import { candlesUpTo, closedCandles, liveCandles } from "./binance.ts";
 import { candleOutcome, computeSignal, type SignalResult } from "./signal.ts";
 import { findRound, getMarket, getOrderbook, getRounds, officialOutcome, upIsBookSide, type Round } from "./predict.ts";
 import { fillMarketBuy, sideAsks } from "./pricing.ts";
 import { append, files, readAll } from "./store.ts";
 import { sleep } from "./http.ts";
-import type { Observation, PreSnapshot, Result, SideQuote, Snapshot } from "./types.ts";
+import { assetOf, type Observation, type PreSnapshot, type Result, type SideQuote, type Snapshot } from "./types.ts";
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const fmt = (x: number | null | undefined, d = 3) => (x == null || !Number.isFinite(x) ? "—" : x.toFixed(d));
@@ -23,11 +23,11 @@ const fmt = (x: number | null | undefined, d = 3) => (x == null || !Number.isFin
 interface MarketRef { round: Round; upIsBook: boolean; feeRateBps: number }
 interface PreStart { ref: MarketRef | null; pre: PreSnapshot[]; errors: string[] }
 
-async function findMarket(roundStart: number, tries: number): Promise<MarketRef> {
+async function findMarket(a: Asset, roundStart: number, tries: number): Promise<MarketRef> {
   let round: Round | undefined;
   for (let i = 0; i < tries && !round; i++) {
     if (i > 0) await sleep(1500);
-    round = findRound(await getRounds("ACTIVE", 20), roundStart);
+    round = findRound(await getRounds(a.seriesSlug, "ACTIVE", 20), roundStart);
   }
   if (!round) throw new Error("раунд не знайдено серед ACTIVE");
   const market = await getMarket(round.markets[0].id);
@@ -35,50 +35,50 @@ async function findMarket(roundStart: number, tries: number): Promise<MarketRef>
 }
 
 /** Сигнал за поточною, ще не закритою свічкою — тією, що закінчиться в `roundStart`. */
-async function liveSignal(roundStart: number): Promise<SignalResult> {
-  const candles = await liveCandles();
+async function liveSignal(a: Asset, roundStart: number): Promise<SignalResult> {
+  const candles = await liveCandles(a.symbol);
   if (candles[candles.length - 1]?.time !== roundStart - config.roundMs) throw new Error("Binance ще не віддав поточну свічку");
   return computeSignal(candles, config.k, config.sigmaWindow);
 }
 
 /** До старту раунду: книга цього раунду вже відкрита, а сигнал майже відомий. */
-async function observePreStart(roundStart: number): Promise<PreStart> {
+async function observePreStart(a: Asset, roundStart: number): Promise<PreStart> {
   const out: PreStart = { ref: null, pre: [], errors: [] };
   const offsets = config.preOffsetsMs.filter((o) => roundStart + o > Date.now() + 3000); // пропущені після запуску не знімаємо
   if (!offsets.length) return out;
   try {
     await sleep(roundStart + offsets[0] - 3000 - Date.now()); // 3 с запасу на пошук раунду
-    const ref = out.ref = await findMarket(roundStart, 1);
+    const ref = out.ref = await findMarket(a, roundStart, 1);
     for (const offset of offsets) {
       await sleep(roundStart + offset - Date.now());
       const [snap, signal] = await Promise.all([
         snapshot(ref.round.markets[0].id, offset, ref.upIsBook, ref.feeRateBps),
-        liveSignal(roundStart).catch(() => null),
+        liveSignal(a, roundStart).catch(() => null),
       ]);
       out.pre.push({ ...snap, signal });
     }
     const last = out.pre[out.pre.length - 1];
     if (last?.signal?.triggered && last.signal.side && !last.error) {
-      log(`  ${last.offsetMs / 1000}с до старту: попередньо СИГНАЛ → ${last.signal.side} (${last.signal.z.toFixed(2)}σ) | множник $10: ×${fmt(last[last.signal.side].fills["10"]?.multiplier)}`);
+      log(`[${a.name}]   ${last.offsetMs / 1000}с до старту: попередньо СИГНАЛ → ${last.signal.side} (${last.signal.z.toFixed(2)}σ) | множник $10: ×${fmt(last[last.signal.side].fills["10"]?.multiplier)}`);
     }
   } catch (e) { out.errors.push(`pre: ${(e as Error).message}`); }
   return out;
 }
 
-async function observeRound(roundStart: number, before: PreStart): Promise<Observation> {
+async function observeRound(a: Asset, roundStart: number, before: PreStart): Promise<Observation> {
   const errors = [...before.errors];
 
   // 1) Сигнал
-  const candles = await candlesUpTo(roundStart);
+  const candles = await candlesUpTo(a.symbol, roundStart);
   const prev = candles[candles.length - 1];
   const signal = computeSignal(candles, config.k, config.sigmaWindow);
 
   // 2) Раунд і ринок (якщо не знайшли ще до старту)
   let ref = before.ref;
-  try { ref ??= await findMarket(roundStart, 5); } catch (e) { errors.push(`round: ${(e as Error).message}`); }
+  try { ref ??= await findMarket(a, roundStart, 5); } catch (e) { errors.push(`round: ${(e as Error).message}`); }
 
   const obs: Observation = {
-    v: 1, roundStart,
+    v: 1, asset: a.name, roundStart,
     roundEnd: ref ? Date.parse(ref.round.endsAt) : null,
     roundId: ref?.round.id ?? null,
     marketId: ref?.round.markets[0]?.id ?? null,
@@ -88,7 +88,7 @@ async function observeRound(roundStart: number, before: PreStart): Promise<Obser
   };
 
   const tag = signal.triggered ? `СИГНАЛ → ${signal.side}` : "без сигналу";
-  log(`Раунд ${new Date(roundStart).toISOString().slice(11, 16)} UTC | рух ${(signal.ret * 100).toFixed(3)}% = ${signal.z.toFixed(2)}σ | ${tag}`);
+  log(`[${a.name}] Раунд ${new Date(roundStart).toISOString().slice(11, 16)} UTC | рух ${(signal.ret * 100).toFixed(3)}% = ${signal.z.toFixed(2)}σ | ${tag}`);
 
   // 3) Знімки ордербука
   if (obs.marketId != null && ref) {
@@ -99,7 +99,7 @@ async function observeRound(roundStart: number, before: PreStart): Promise<Obser
     const s0 = obs.snapshots[0];
     if (s0 && !s0.error) {
       const pick = signal.side ?? "UP";
-      log(`  +3с: Up ${fmt(s0.UP.bestAsk, 2)} / Down ${fmt(s0.DOWN.bestAsk, 2)} | множник $10 на ${pick}: ×${fmt(s0[pick].fills["10"]?.multiplier)}`);
+      log(`[${a.name}]   +3с: Up ${fmt(s0.UP.bestAsk, 2)} / Down ${fmt(s0.DOWN.bestAsk, 2)} | множник $10 на ${pick}: ×${fmt(s0[pick].fills["10"]?.multiplier)}`);
     }
   }
   return obs;
@@ -126,14 +126,14 @@ async function snapshot(marketId: number, offsetMs: number, upIsBook: boolean, f
 }
 
 /** Дописує результати для раундів, що вже закінчились, але ще без результату. */
-async function resolvePending() {
-  const done = new Set(readAll<Result>(files.results).map((r) => r.roundStart));
+async function resolvePending(a: Asset) {
+  const done = new Set(readAll<Result>(files.results).filter((r) => assetOf(r) === a.name).map((r) => r.roundStart));
   const pending = readAll<Observation>(files.observations)
-    .filter((o) => !done.has(o.roundStart) && o.roundStart + config.roundMs + 60_000 < Date.now());
+    .filter((o) => assetOf(o) === a.name && !done.has(o.roundStart) && o.roundStart + config.roundMs + 60_000 < Date.now());
   if (!pending.length) return;
 
-  const ended = await getRounds("ENDED", 100).catch(() => [] as Round[]);
-  const candles = await closedCandles(990).catch(() => []);
+  const ended = await getRounds(a.seriesSlug, "ENDED", 100).catch(() => [] as Round[]);
+  const candles = await closedCandles(a.symbol, 990).catch(() => []);
   for (const o of pending) {
     const round = findRound(ended, o.roundStart);
     const official = round ? officialOutcome(round) : null;
@@ -143,13 +143,13 @@ async function resolvePending() {
     if (official == null && ageH < 6) continue;
     const ud = round?.variantDetails?.upDown;
     append(files.results, {
-      v: 1, roundStart: o.roundStart, marketId: o.marketId, official,
+      v: 1, asset: a.name, roundStart: o.roundStart, marketId: o.marketId, official,
       startPrice: ud?.startPrice ?? null, endPrice: ud?.endPrice ?? null,
       binance: candle ? candleOutcome(candle) : null, resolvedAt: Date.now(),
     } satisfies Result);
     if (o.signal.triggered) {
       const win = official ? official === o.signal.side : null;
-      log(`  Результат ${new Date(o.roundStart).toISOString().slice(11, 16)}: ${official ?? "?"} (Binance ${candle ? candleOutcome(candle) : "?"}) → сигнал ${win == null ? "?" : win ? "ВИГРАВ" : "програв"}`);
+      log(`[${a.name}]   Результат ${new Date(o.roundStart).toISOString().slice(11, 16)}: ${official ?? "?"} (Binance ${candle ? candleOutcome(candle) : "?"}) → сигнал ${win == null ? "?" : win ? "ВИГРАВ" : "програв"}`);
     }
   }
 }
@@ -159,17 +159,20 @@ async function main() {
     console.error("Немає PREDICT_API_KEY. Створи файл .env з рядком PREDICT_API_KEY=... (див. .env.example)");
     process.exit(1);
   }
-  log(`Спостерігач запущено. Серія ${config.seriesSlug}, сигнал |рух| > ${config.k}σ. Дані: ${files.observations}`);
+  log(`Спостерігач запущено. Серії ${config.assets.map((a) => a.seriesSlug).join(", ")}, сигнал |рух| > ${config.k}σ. Дані: ${files.observations}`);
   for (;;) {
     const next = Math.ceil((Date.now() + 1000) / config.roundMs) * config.roundMs;
-    const before = await observePreStart(next);
-    await sleep(next + 1500 - Date.now()); // +1.5 с, щоб Binance закрив свічку
-    try {
-      append(files.observations, await observeRound(next, before));
-    } catch (e) {
-      log(`Помилка раунду: ${(e as Error).message}`);
-    }
-    await resolvePending().catch((e) => log(`Помилка результатів: ${(e as Error).message}`));
+    // Монети йдуть паралельно; збій однієї не зупиняє іншу.
+    await Promise.all(config.assets.map(async (a) => {
+      const before = await observePreStart(a, next);
+      await sleep(next + 1500 - Date.now()); // +1.5 с, щоб Binance закрив свічку
+      try {
+        append(files.observations, await observeRound(a, next, before));
+      } catch (e) {
+        log(`[${a.name}] Помилка раунду: ${(e as Error).message}`);
+      }
+      await resolvePending(a).catch((e) => log(`[${a.name}] Помилка результатів: ${(e as Error).message}`));
+    }));
   }
 }
 

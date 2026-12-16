@@ -1,6 +1,6 @@
 /**
  * Сигнал «розворот після різкого руху» — та сама логіка, що в simulator/src/signals.ts.
- * Раунд = 5-хв свічка BTCUSDT. Якщо |close/open − 1| попередньої свічки > K·σ,
+ * Раунд = 5-хв свічка пари (BTCUSDT, ETHUSDT). Якщо |close/open − 1| попередньої свічки > K·σ,
  * ставимо на протилежний напрямок у наступному раунді.
  */
 export interface Candle { time: number; open: number; high: number; low: number; close: number; closeTime: number }

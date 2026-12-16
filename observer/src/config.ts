@@ -14,11 +14,17 @@ function loadEnv(path: string) {
 }
 loadEnv(join(ROOT, ".env"));
 
+/** Монета: пара Binance для сигналу + серія раундів Predict.fun. */
+export interface Asset { name: string; symbol: string; seriesSlug: string }
+
 export const config = {
   predictApiKey: process.env.PREDICT_API_KEY ?? "",
   predictBase: "https://api.predict.fun/v1",
   binanceBase: "https://api.binance.com/api/v3",
-  seriesSlug: process.env.SERIES_SLUG ?? "btc-updown-5m",
+  assets: [
+    { name: "BTC", symbol: "BTCUSDT", seriesSlug: "btc-updown-5m" },
+    { name: "ETH", symbol: "ETHUSDT", seriesSlug: "eth-updown-5m" },
+  ] as Asset[],
 
   roundMs: 5 * 60_000,
   /** Сигнал: |рух попереднього раунду| > K·σ, де σ — за останні SIGMA_WINDOW раундів (як у бектесті). */

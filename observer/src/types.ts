@@ -23,6 +23,7 @@ export interface PreSnapshot extends Snapshot {
 /** Один раунд: сигнал на старті + знімки ордербука. */
 export interface Observation {
   v: 1;
+  asset?: string; // немає в старих записах — тоді це BTC
   roundStart: number;
   roundEnd: number | null;
   roundId: number | null;
@@ -39,6 +40,7 @@ export interface Observation {
 /** Результат раунду, дописується пізніше, коли раунд розрахований. */
 export interface Result {
   v: 1;
+  asset?: string;
   roundStart: number;
   marketId: number | null;
   official: Side | "TIE" | null; // за правилами Predict.fun (Chainlink)
@@ -47,3 +49,5 @@ export interface Result {
   binance: Side | "TIE" | null; // за свічкою Binance, як у бектесті
   resolvedAt: number;
 }
+
+export const assetOf = (r: { asset?: string }) => r.asset ?? "BTC";
