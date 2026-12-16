@@ -14,6 +14,9 @@ export async function closedCandles(limit = config.sigmaWindow + 5, now = Date.n
     .filter((c) => c.closeTime < now);
 }
 
+/** Те саме, але остання свічка — поточна, ще не закрита (для попереднього сигналу до старту раунду). */
+export const liveCandles = () => closedCandles(config.sigmaWindow + 5, Infinity);
+
 /** Чекає, поки Binance віддасть свічку, що закінчилась у `roundStart` (буває затримка в 1–2 с). */
 export async function candlesUpTo(roundStart: number, tries = 10): Promise<Candle[]> {
   for (let i = 0; i < tries; i++) {

@@ -15,6 +15,11 @@ export interface Snapshot {
   error?: string;
 }
 
+/** Знімок до старту раунду (offsetMs < 0): книга цього раунду + сигнал за ще не закритою свічкою. */
+export interface PreSnapshot extends Snapshot {
+  signal: SignalResult | null;
+}
+
 /** Один раунд: сигнал на старті + знімки ордербука. */
 export interface Observation {
   v: 1;
@@ -27,6 +32,7 @@ export interface Observation {
   feeRateBps: number | null;
   upIsBook: boolean | null;
   snapshots: Snapshot[];
+  pre?: PreSnapshot[]; // немає в записах, зроблених до появи знімків до старту
   errors: string[];
 }
 

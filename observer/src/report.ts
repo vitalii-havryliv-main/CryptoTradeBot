@@ -4,7 +4,7 @@
  */
 import { config } from "./config.ts";
 import { files, readAll } from "./store.ts";
-import type { Observation, Result } from "./types.ts";
+import type { Observation, Result, Snapshot } from "./types.ts";
 
 export interface Row {
   roundStart: number;
@@ -22,6 +22,12 @@ export function wilson(w: number, n: number): [number, number] {
   return [c - m, c + m];
 }
 
+/** Множник ставки на `side` у знімку; null, якщо знімка немає або книги не вистачило. */
+function multOf(s: Snapshot | undefined, side: "UP" | "DOWN", stake: string): number | null {
+  const f = s && !s.error ? s[side].fills[stake] : undefined;
+  return f && f.filled >= Number(stake) * 0.99 && Number.isFinite(f.multiplier) ? f.multiplier : null;
+}
+
 export function buildRows(obs: Observation[], res: Result[], stake = "10"): Row[] {
   const byStart = new Map(res.map((r) => [r.roundStart, r]));
   const rows: Row[] = [];
@@ -30,17 +36,43 @@ export function buildRows(obs: Observation[], res: Result[], stake = "10"): Row[
     const r = byStart.get(o.roundStart);
     const winner = r?.official ?? r?.binance ?? null;
     if (!winner) continue;
-    const m = (i: number) => {
-      const s = o.snapshots[i];
-      const f = s && !s.error ? s[o.signal.side!].fills[stake] : undefined;
-      return f && f.filled >= Number(stake) * 0.99 && Number.isFinite(f.multiplier) ? f.multiplier : null;
-    };
     rows.push({
-      roundStart: o.roundStart, side: o.signal.side, winner,
-      source: r?.official ? "official" : "binance", mult: m(0), multLate: m(1),
+      roundStart: o.roundStart, side: o.signal.side, winner, source: r?.official ? "official" : "binance",
+      mult: multOf(o.snapshots[0], o.signal.side, stake), multLate: multOf(o.snapshots[1], o.signal.side, stake),
     });
   }
   return rows;
+}
+
+/** Ті самі рядки, але якби ставили ДО старту: за попереднім сигналом і ціною знімка `offsetMs`. */
+export function buildPreRows(obs: Observation[], res: Result[], offsetMs: number, stake = "10"): Row[] {
+  const byStart = new Map(res.map((r) => [r.roundStart, r]));
+  const rows: Row[] = [];
+  for (const o of obs) {
+    const snap = o.pre?.find((p) => p.offsetMs === offsetMs);
+    const side = snap?.signal?.triggered ? snap.signal.side : null;
+    const r = byStart.get(o.roundStart);
+    const winner = r?.official ?? r?.binance ?? null;
+    if (!snap || !side || !winner) continue;
+    rows.push({
+      roundStart: o.roundStart, side, winner, source: r?.official ? "official" : "binance",
+      mult: multOf(snap, side, stake), multLate: null,
+    });
+  }
+  return rows;
+}
+
+/** Наскільки попередній сигнал на `offsetMs` збігається з остаточним (серед раундів, де є обидва). */
+export function preAgreement(obs: Observation[], offsetMs: number) {
+  let pre = 0, final = 0, both = 0;
+  for (const o of obs) {
+    const s = o.pre?.find((p) => p.offsetMs === offsetMs)?.signal;
+    if (!s) continue;
+    if (s.triggered) pre++;
+    if (o.signal.triggered) final++;
+    if (s.triggered && o.signal.triggered && s.side === o.signal.side) both++;
+  }
+  return { pre, final, both, kept: pre ? both / pre : NaN, caught: final ? both / final : NaN };
 }
 
 export interface Summary {
@@ -94,6 +126,15 @@ function main() {
   if (late.length) {
     const d = late.reduce((a, r) => a + (r.multLate! - r.mult!), 0) / late.length;
     console.log(`Зміна множника за 12 с (з +3 до +15 с): ${d >= 0 ? "+" : ""}${d.toFixed(3)}`);
+  }
+
+  if (obs.some((o) => o.pre?.length)) {
+    console.log("\nЯкби ставив ДО старту раунду (попередній сигнал за незакритою свічкою, ціна на той момент):");
+    for (const off of config.preOffsetsMs) {
+      const a = preAgreement(obs, off), p = summarize(buildPreRows(obs, res, off));
+      console.log(`  ${off / 1000}с: сигналів ${p.n}, лишились сигналом на старті ${pct(a.kept)}, спіймано остаточних ${pct(a.caught)} | ` +
+        `точність ${pct(p.acc)} | множник $10 ×${p.avgMult.toFixed(3)} | ${(p.pnlPerBet * 10).toFixed(2)}% на ставку`);
+    }
   }
 
   const ok = s.decided >= 100 && s.acc >= config.targetAccuracy && s.avgMult >= config.targetMultiplier;
