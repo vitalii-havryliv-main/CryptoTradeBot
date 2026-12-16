@@ -10,6 +10,8 @@ export interface Snapshot {
   offsetMs: number; // скільки минуло від старту раунду
   at: number; // час знімка
   bookTs: number | null; // updateTimestampMs з API
+  /** Найкращі рівні книги [ціна Up, акцій]. Немає в старих записах. Черга на купівлю Down по q — це asks на ціні 1 − q. */
+  book?: { asks: [number, number][]; bids: [number, number][] };
   UP: SideQuote;
   DOWN: SideQuote;
   error?: string;

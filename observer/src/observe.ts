@@ -119,7 +119,13 @@ async function snapshot(marketId: number, offsetMs: number, upIsBook: boolean, f
       }
       return { bestAsk: asks[0]?.[0] ?? null, fills };
     };
-    return { offsetMs, at, bookTs: ob.updateTimestampMs ?? null, UP: quote("UP"), DOWN: quote("DOWN") };
+    const top = (levels: [number, number][], dir: 1 | -1) =>
+      [...levels].sort((a, b) => dir * (a[0] - b[0])).slice(0, config.bookLevels).map(([p, s]): [number, number] => [p, Math.round(s)]);
+    return {
+      offsetMs, at, bookTs: ob.updateTimestampMs ?? null,
+      book: { asks: top(ob.asks, 1), bids: top(ob.bids, -1) },
+      UP: quote("UP"), DOWN: quote("DOWN"),
+    };
   } catch (e) {
     return { offsetMs, at, bookTs: null, UP: empty, DOWN: empty, error: (e as Error).message };
   }

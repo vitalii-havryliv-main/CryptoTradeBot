@@ -147,6 +147,18 @@ function printAsset(obs: Observation[], res: Result[]) {
     }
   }
 
+  // Черга: скільки акцій уже стоїть на найкращому рівні купівлі сторони сигналу за 5 с до старту.
+  const queues = obs.flatMap((o) => {
+    const b = o.pre?.find((p) => p.offsetMs === -5000)?.book;
+    if (!b || !o.signal.side) return [];
+    const level = o.signal.side === "UP" ? b.bids[0] : b.asks[0]; // купівля Down по q стоїть в asks на 1 − q
+    return level ? [level[1]] : [];
+  }).sort((a, b) => a - b);
+  if (queues.length) {
+    console.log(`\nЧерга на найкращому рівні купівлі сторони сигналу (−5 с): медіана ${queues[queues.length >> 1]} акцій, ` +
+      `25–75%: ${queues[queues.length >> 2]}–${queues[(queues.length * 3) >> 2]} (${queues.length} сигналів)`);
+  }
+
   const ok = s.decided >= 100 && s.acc >= config.targetAccuracy && s.avgMult >= config.targetMultiplier;
   console.log(s.decided < 100
     ? `\nЗамало даних: потрібно ≥100 сигналів, є ${s.decided}. Хай працює далі.`
