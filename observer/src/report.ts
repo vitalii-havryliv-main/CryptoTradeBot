@@ -23,7 +23,7 @@ export function wilson(w: number, n: number): [number, number] {
 }
 
 /** Множник ставки на `side` у знімку; null, якщо знімка немає або книги не вистачило. */
-function multOf(s: Snapshot | undefined, side: "UP" | "DOWN", stake: string): number | null {
+export function multOf(s: Snapshot | undefined, side: "UP" | "DOWN", stake: string): number | null {
   const f = s && !s.error ? s[side].fills[stake] : undefined;
   return f && f.filled >= Number(stake) * 0.99 && Number.isFinite(f.multiplier) ? f.multiplier : null;
 }
